@@ -63,6 +63,7 @@ jobs:
       - name: Create User
         shell: powershell
         run: |
+          # Ký tự dễ đọc
           $upper   = "ABCDEFGHJKLMNPQRSTUVWXYZ"
           $lower   = "abcdefghijkmnpqrstuvwxyz"
           $number  = "23456789"
@@ -93,6 +94,7 @@ jobs:
             $chars | Sort-Object { Get-Random }
           )
 
+          # Chuyển sang SecureString
           $securePassword = ConvertTo-SecureString `
             $password `
             -AsPlainText `
@@ -266,7 +268,7 @@ jobs:
           Write-Host "RDP is ready."
 
       # ==============================
-      # 6. SHOW CONNECTION INFO
+      # 6. SHOW RDP CREDENTIALS
       # ==============================
       - name: Show RDP Credentials
         shell: powershell
@@ -275,6 +277,19 @@ jobs:
             "$env:TEMP\rdp_password.txt" `
             -Raw
 
+          Write-Host ""
+          Write-Host "========================================="
+          Write-Host "              RDP ACCESS"
+          Write-Host "========================================="
+          Write-Host "Address  : $env:TAILSCALE_IP"
+          Write-Host "Username : pmd"
+          Write-Host "Password : $password"
+          Write-Host "Port     : 3389"
+          Write-Host "Session  : 5 giờ 58 phút 30 giây"
+          Write-Host "========================================="
+          Write-Host ""
+
+          # Job Summary
           $summary = @"
           # 🖥️ RDP
 
@@ -306,7 +321,7 @@ jobs:
 
           **5 giờ 58 phút 30 giây**
 
-          > ⚠️ Không chia sẻ workflow run này cho người khác.
+          > ⚠️ Password được tạo ngẫu nhiên cho mỗi lần chạy.
           "@
 
           $summary | Out-File `
@@ -322,7 +337,7 @@ jobs:
           # 358.5 phút = 5 giờ 58 phút 30 giây
           $sessionSeconds = 358.5 * 60
 
-          # Tính thời gian bằng UTC
+          # Tính bằng UTC
           $startUtc = (Get-Date).ToUniversalTime()
           $endUtc = $startUtc.AddSeconds($sessionSeconds)
 
@@ -447,7 +462,7 @@ jobs:
               2>$null
           }
 
-          # Delete temporary password
+          # Xóa password tạm
           Remove-Item `
             "$env:TEMP\rdp_password.txt" `
             -Force `
