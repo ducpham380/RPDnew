@@ -1,52 +1,42 @@
-name: RDP Tailscale 5h59m
+name: RDP
 
 on:
   workflow_dispatch:
 
 jobs:
-  secure-rdp:
+  rdp:
     runs-on: windows-latest
-
-    # GitHub-hosted Windows runner: giới hạn an toàn dưới 6 giờ
     timeout-minutes: 359
 
     steps:
 
-      # ============================================================
-      # 1. CẤU HÌNH RDP
-      # ============================================================
+      # ==============================
+      # 1. CONFIGURE RDP
+      # ==============================
       - name: Configure RDP
         shell: powershell
         run: |
-          Write-Host "========================================="
-          Write-Host "       CONFIGURING REMOTE DESKTOP"
-          Write-Host "========================================="
-
-          # Enable Remote Desktop
           Set-ItemProperty `
             -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
             -Name 'fDenyTSConnections' `
             -Value 0 `
             -Force
 
-          # Disable Network Level Authentication
           Set-ItemProperty `
             -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
             -Name 'UserAuthentication' `
             -Value 0 `
             -Force
 
-          # Configure RDP security layer
           Set-ItemProperty `
             -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
             -Name 'SecurityLayer' `
             -Value 0 `
             -Force
 
-          # Remove old firewall rules
-          netsh advfirewall firewall delete rule name="RDP-Tailscale" | Out-Null
+          netsh advfirewall firewall delete rule `
+            name="RDP-Tailscale" | Out-Null
 
-          # Allow RDP
           netsh advfirewall firewall add rule `
             name="RDP-Tailscale" `
             dir=in `
@@ -55,123 +45,107 @@ jobs:
             localport=3389 `
             profile=any | Out-Null
 
-          # Make RDP service automatic
           Set-Service `
             -Name TermService `
             -StartupType Automatic
 
-          # Start RDP service
           Start-Service `
             -Name TermService `
             -ErrorAction SilentlyContinue
 
           Start-Sleep -Seconds 3
 
-          Write-Host "RDP configuration completed."
+          Write-Host "RDP configured."
 
-      # ============================================================
-      # 2. TẠO USER + PASSWORD 16 KÝ TỰ
-      # ============================================================
-      - name: Create RDP User
+      # ==============================
+      # 2. CREATE USER + RANDOM PASSWORD
+      # ==============================
+      - name: Create User
         shell: powershell
         run: |
-          Write-Host "========================================="
-          Write-Host "          CREATING RDP USER"
-          Write-Host "========================================="
+          $upper   = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+          $lower   = "abcdefghijkmnpqrstuvwxyz"
+          $number  = "23456789"
+          $special = "!@#$%"
 
-          # Character sets
-          $upper   = [char[]](65..90)
-          $lower   = [char[]](97..122)
-          $numbers = [char[]](48..57)
+          # Bắt buộc:
+          # 1 chữ hoa
+          # 1 chữ thường
+          # 1 số
+          # 1 ký tự đặc biệt
 
-          $special = (
-              [char[]](33..47) +
-              [char[]](58..64) +
-              [char[]](91..96) +
-              [char[]](123..126)
+          $chars = @(
+            $upper[(Get-Random -Maximum $upper.Length)]
+            $lower[(Get-Random -Maximum $lower.Length)]
+            $number[(Get-Random -Maximum $number.Length)]
+            $special[(Get-Random -Maximum $special.Length)]
           )
 
-          # Generate:
-          # 4 uppercase
-          # 4 lowercase
-          # 4 numbers
-          # 4 special
-          $passwordChars = @()
+          # Thêm 4 ký tự ngẫu nhiên
+          $all = $upper + $lower + $number + $special
 
-          $passwordChars += $upper   | Get-Random -Count 4
-          $passwordChars += $lower   | Get-Random -Count 4
-          $passwordChars += $numbers | Get-Random -Count 4
-          $passwordChars += $special | Get-Random -Count 4
+          for ($i = 0; $i -lt 4; $i++) {
+            $chars += $all[(Get-Random -Maximum $all.Length)]
+          }
 
-          # Shuffle
+          # Trộn vị trí
           $password = -join (
-              $passwordChars | Sort-Object { Get-Random }
+            $chars | Sort-Object { Get-Random }
           )
 
-          # Convert to SecureString
           $securePassword = ConvertTo-SecureString `
             $password `
             -AsPlainText `
             -Force
 
-          # Remove old user if it exists
-          Get-LocalUser -Name "RDP" `
+          # Xóa user cũ nếu tồn tại
+          Get-LocalUser `
+            -Name "pmd" `
             -ErrorAction SilentlyContinue |
             Remove-LocalUser `
             -ErrorAction SilentlyContinue
 
-          # Create user
+          # Tạo user
           New-LocalUser `
-            -Name "RDP" `
+            -Name "pmd" `
             -Password $securePassword `
             -AccountNeverExpires `
             -PasswordNeverExpires `
-            -Description "Temporary GitHub Actions RDP User"
+            -Description "Temporary RDP User"
 
           # Administrator
           Add-LocalGroupMember `
             -Group "Administrators" `
-            -Member "RDP" `
+            -Member "pmd" `
             -ErrorAction SilentlyContinue
 
           # Remote Desktop Users
           Add-LocalGroupMember `
             -Group "Remote Desktop Users" `
-            -Member "RDP" `
+            -Member "pmd" `
             -ErrorAction SilentlyContinue
 
-          # Enable user
-          Enable-LocalUser -Name "RDP"
+          Enable-LocalUser `
+            -Name "pmd"
 
-          # Save credentials to environment
-          "RDP_USER=RDP" >> $env:GITHUB_ENV
-          "RDP_PASS=$password" >> $env:GITHUB_ENV
-
-          # Save password temporarily for later steps
+          # Lưu password tạm thời
           Set-Content `
             -Path "$env:TEMP\rdp_password.txt" `
             -Value $password `
             -NoNewline
 
-          # Prevent accidental masking of the password in our own summary
-          Write-Host "RDP user created successfully."
+          Write-Host "User pmd created."
 
-      # ============================================================
-      # 3. CÀI TAILSCALE
-      # ============================================================
+      # ==============================
+      # 3. INSTALL TAILSCALE
+      # ==============================
       - name: Install Tailscale
         shell: powershell
         run: |
-          Write-Host "========================================="
-          Write-Host "         INSTALLING TAILSCALE"
-          Write-Host "========================================="
-
           $installer = "$env:TEMP\tailscale.msi"
 
-          $url = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
-
           Invoke-WebRequest `
-            -Uri $url `
+            -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi" `
             -OutFile $installer
 
           Start-Process `
@@ -187,30 +161,26 @@ jobs:
           Start-Sleep -Seconds 8
 
           if (-not (Test-Path "$env:ProgramFiles\Tailscale\tailscale.exe")) {
-              Write-Error "Tailscale installation failed."
-              exit 1
+            Write-Error "Tailscale installation failed."
+            exit 1
           }
 
-          Write-Host "Tailscale installed successfully."
+          Write-Host "Tailscale installed."
 
-      # ============================================================
-      # 4. KẾT NỐI TAILSCALE
-      # ============================================================
+      # ==============================
+      # 4. CONNECT TAILSCALE
+      # ==============================
       - name: Connect Tailscale
         shell: powershell
         env:
           TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
-          Write-Host "========================================="
-          Write-Host "        CONNECTING TO TAILSCALE"
-          Write-Host "========================================="
+          if (-not $env:TAILSCALE_AUTH_KEY) {
+            Write-Error "TAILSCALE_AUTH_KEY secret is missing."
+            exit 1
+          }
 
           $tailscale = "$env:ProgramFiles\Tailscale\tailscale.exe"
-
-          if (-not $env:TAILSCALE_AUTH_KEY) {
-              Write-Error "TAILSCALE_AUTH_KEY secret is missing."
-              exit 1
-          }
 
           & $tailscale up `
             --authkey="$env:TAILSCALE_AUTH_KEY" `
@@ -218,61 +188,56 @@ jobs:
             --reset
 
           if ($LASTEXITCODE -ne 0) {
-              Write-Error "Tailscale connection failed."
-              exit 1
+            Write-Error "Tailscale connection failed."
+            exit 1
           }
 
-          # Wait for IPv4 address
           $tailscaleIP = $null
 
           for ($i = 1; $i -le 20; $i++) {
 
-              $ipOutput = & $tailscale ip -4 2>$null
+            $ip = & $tailscale ip -4 2>$null
 
-              if ($ipOutput) {
-                  $candidate = ($ipOutput | Select-Object -First 1).Trim()
+            if ($ip) {
+              $ip = ($ip | Select-Object -First 1).Trim()
 
-                  if ($candidate -match '^\d{1,3}(\.\d{1,3}){3}$') {
-                      $tailscaleIP = $candidate
-                      break
-                  }
+              if ($ip -match '^\d{1,3}(\.\d{1,3}){3}$') {
+                $tailscaleIP = $ip
+                break
               }
+            }
 
-              Write-Host "Waiting for Tailscale IP... ($i/20)"
-              Start-Sleep -Seconds 3
+            Write-Host "Waiting for Tailscale IP... $i/20"
+            Start-Sleep -Seconds 3
           }
 
           if (-not $tailscaleIP) {
-              Write-Error "Could not obtain Tailscale IPv4 address."
-              exit 1
+            Write-Error "Could not obtain Tailscale IPv4."
+            exit 1
           }
 
           "TAILSCALE_IP=$tailscaleIP" >> $env:GITHUB_ENV
 
           Write-Host "Tailscale IP: $tailscaleIP"
 
-      # ============================================================
-      # 5. KIỂM TRA RDP
-      # ============================================================
+      # ==============================
+      # 5. VERIFY RDP
+      # ==============================
       - name: Verify RDP
         shell: powershell
         run: |
-          Write-Host "========================================="
-          Write-Host "          VERIFYING RDP ACCESS"
-          Write-Host "========================================="
-
           $user = Get-LocalUser `
-            -Name "RDP" `
+            -Name "pmd" `
             -ErrorAction SilentlyContinue
 
           if (-not $user) {
-              Write-Error "RDP user does not exist."
-              exit 1
+            Write-Error "User pmd does not exist."
+            exit 1
           }
 
           if (-not $user.Enabled) {
-              Write-Error "RDP user is disabled."
-              exit 1
+            Write-Error "User pmd is disabled."
+            exit 1
           }
 
           $service = Get-Service `
@@ -280,8 +245,10 @@ jobs:
             -ErrorAction SilentlyContinue
 
           if ($service.Status -ne "Running") {
-              Start-Service -Name TermService
-              Start-Sleep -Seconds 3
+            Start-Service `
+              -Name TermService
+
+            Start-Sleep -Seconds 3
           }
 
           Write-Host "Testing TCP 3389..."
@@ -292,17 +259,15 @@ jobs:
             -WarningAction SilentlyContinue
 
           if (-not $test.TcpTestSucceeded) {
-              Write-Error "RDP port 3389 is not reachable."
-              exit 1
+            Write-Error "RDP port 3389 is not reachable."
+            exit 1
           }
 
-          Write-Host "========================================="
-          Write-Host "          RDP IS READY"
-          Write-Host "========================================="
+          Write-Host "RDP is ready."
 
-      # ============================================================
-      # 6. HIỂN THỊ THÔNG TIN TRONG JOB SUMMARY
-      # ============================================================
+      # ==============================
+      # 6. SHOW CONNECTION INFO
+      # ==============================
       - name: Show RDP Credentials
         shell: powershell
         run: |
@@ -311,147 +276,155 @@ jobs:
             -Raw
 
           $summary = @"
-          # 🖥️ RDP CONNECTION
+          # 🖥️ RDP
 
-          | Information | Value |
-          |---|---|
-          | 🌐 Address | `$env:TAILSCALE_IP` |
-          | 👤 Username | `RDP` |
-          | 🔐 Password | `$password` |
-          | 🔌 Port | `3389` |
-          | ⏱️ Maximum session | `5h 59m` |
+          ## Address
 
-          ## 📋 Copy
-
-          **Address**
-          ```text
+          ````text
           $env:TAILSCALE_IP
-          ```
+          ````
 
-          **Username**
-          ```text
-          RDP
-          ```
+          ## Username
 
-          **Password**
-          ```text
+          ````text
+          pmd
+          ````
+
+          ## Password
+
+          ````text
           $password
-          ```
+          ````
 
-          > ⚠️ Keep this workflow private. Anyone who can view this run may be able to see these credentials.
+          ## Port
+
+          ````text
+          3389
+          ````
+
+          ## Session
+
+          **5 giờ 58 phút 30 giây**
+
+          > ⚠️ Không chia sẻ workflow run này cho người khác.
           "@
 
           $summary | Out-File `
             -FilePath $env:GITHUB_STEP_SUMMARY `
             -Encoding utf8
 
-      # ============================================================
-      # 7. DUY TRÌ RDP 5 GIỜ 58 PHÚT 30 GIÂY
-      # ============================================================
-      - name: Maintain RDP Session
+      # ==============================
+      # 7. MAINTAIN RDP
+      # ==============================
+      - name: Maintain RDP
         shell: powershell
         run: |
-          Write-Host "========================================="
-          Write-Host "        RDP SESSION STARTED"
-          Write-Host "========================================="
-
-          # 358.5 minutes = 5h 58m 30s
-          # Chừa khoảng 30 giây cho cleanup trước timeout 359 phút.
+          # 358.5 phút = 5 giờ 58 phút 30 giây
           $sessionSeconds = 358.5 * 60
 
-          $startTime = Get-Date
-          $endTime = $startTime.AddSeconds($sessionSeconds)
+          # Tính thời gian bằng UTC
+          $startUtc = (Get-Date).ToUniversalTime()
+          $endUtc = $startUtc.AddSeconds($sessionSeconds)
 
-          Write-Host "Start : $startTime"
-          Write-Host "End   : $endTime"
+          # Múi giờ Việt Nam
+          $timeZone = [System.TimeZoneInfo]::FindSystemTimeZoneById(
+            "SE Asia Standard Time"
+          )
+
+          $startVN = [System.TimeZoneInfo]::ConvertTimeFromUtc(
+            $startUtc,
+            $timeZone
+          )
+
+          $endVN = [System.TimeZoneInfo]::ConvertTimeFromUtc(
+            $endUtc,
+            $timeZone
+          )
+
+          Write-Host ""
+          Write-Host "========================================="
+          Write-Host "             RDP SESSION"
+          Write-Host "========================================="
+          Write-Host "Start : $($startVN.ToString('dd/MM/yyyy HH:mm:ss'))"
+          Write-Host "End   : $($endVN.ToString('dd/MM/yyyy HH:mm:ss'))"
+          Write-Host "========================================="
           Write-Host ""
 
-          while ((Get-Date) -lt $endTime) {
+          while ((Get-Date).ToUniversalTime() -lt $endUtc) {
 
-              # ----------------------------------------------------
-              # Check RDP service
-              # ----------------------------------------------------
-              $service = Get-Service `
+            $nowUtc = (Get-Date).ToUniversalTime()
+
+            $nowVN = [System.TimeZoneInfo]::ConvertTimeFromUtc(
+              $nowUtc,
+              $timeZone
+            )
+
+            $remaining = $endUtc - $nowUtc
+
+            if ($remaining.TotalSeconds -le 0) {
+              break
+            }
+
+            $hours = [math]::Floor(
+              $remaining.TotalHours
+            )
+
+            $minutes = $remaining.Minutes
+            $seconds = $remaining.Seconds
+
+            # Kiểm tra RDP service
+            $service = Get-Service `
+              -Name TermService `
+              -ErrorAction SilentlyContinue
+
+            if ($service -and $service.Status -ne "Running") {
+
+              Write-Host "TermService stopped. Restarting..."
+
+              Start-Service `
                 -Name TermService `
                 -ErrorAction SilentlyContinue
 
-              if ($service -and $service.Status -ne "Running") {
+              Start-Sleep -Seconds 3
+            }
 
-                  Write-Host "TermService stopped. Restarting..."
+            # Đếm kết nối RDP
+            $connections = Get-NetTCPConnection `
+              -LocalPort 3389 `
+              -State Established `
+              -ErrorAction SilentlyContinue
 
-                  Start-Service `
-                    -Name TermService `
-                    -ErrorAction SilentlyContinue
+            $count = @($connections).Count
 
-                  Start-Sleep -Seconds 3
-              }
+            Write-Host `
+              "[$($nowVN.ToString('HH:mm:ss'))] RDP: $($service.Status) | Connections: $count | Remaining: ${hours}h ${minutes}m ${seconds}s"
 
-              # ----------------------------------------------------
-              # Calculate remaining time
-              # ----------------------------------------------------
-              $remaining = $endTime - (Get-Date)
-
-              if ($remaining.TotalSeconds -lt 0) {
-                  break
-              }
-
-              $hours = [math]::Floor($remaining.TotalHours)
-              $minutes = $remaining.Minutes
-              $seconds = $remaining.Seconds
-
-              # ----------------------------------------------------
-              # Check active RDP connections
-              # ----------------------------------------------------
-              $connections = Get-NetTCPConnection `
-                -LocalPort 3389 `
-                -State Established `
-                -ErrorAction SilentlyContinue
-
-              $connectionCount = @($connections).Count
-
-              Write-Host `
-                "[$(Get-Date -Format 'HH:mm:ss')] RDP: $($service.Status) | Connections: $connectionCount | Remaining: ${hours}h ${minutes}m ${seconds}s"
-
-              # Check every 30 seconds
-              Start-Sleep -Seconds 30
+            Start-Sleep -Seconds 30
           }
 
           Write-Host ""
           Write-Host "========================================="
-          Write-Host "       RDP SESSION TIME EXPIRED"
+          Write-Host "          RDP TIME EXPIRED"
           Write-Host "========================================="
 
-      # ============================================================
-      # 8. CLEANUP - LUÔN CHẠY KHI JOB KẾT THÚC
-      # ============================================================
+      # ==============================
+      # 8. CLEANUP
+      # ==============================
       - name: Cleanup
         if: always()
         shell: powershell
         run: |
-          Write-Host "========================================="
-          Write-Host "              CLEANUP"
-          Write-Host "========================================="
 
-          # --------------------------------------------------------
-          # Disable RDP user
-          # --------------------------------------------------------
+          # Disable user
           Disable-LocalUser `
-            -Name "RDP" `
+            -Name "pmd" `
             -ErrorAction SilentlyContinue
 
-          Write-Host "RDP user disabled."
-
-          # --------------------------------------------------------
           # Remove firewall rule
-          # --------------------------------------------------------
           netsh advfirewall firewall delete rule `
             name="RDP-Tailscale" | Out-Null
 
-          Write-Host "Firewall rule removed."
-
-          # --------------------------------------------------------
           # Disable Remote Desktop
-          # --------------------------------------------------------
           Set-ItemProperty `
             -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
             -Name 'fDenyTSConnections' `
@@ -459,40 +432,25 @@ jobs:
             -Force `
             -ErrorAction SilentlyContinue
 
-          # --------------------------------------------------------
           # Stop RDP service
-          # --------------------------------------------------------
           Stop-Service `
             -Name TermService `
             -Force `
             -ErrorAction SilentlyContinue
 
-          Write-Host "Remote Desktop disabled."
-
-          # --------------------------------------------------------
           # Disconnect Tailscale
-          # --------------------------------------------------------
           $tailscale = "$env:ProgramFiles\Tailscale\tailscale.exe"
 
           if (Test-Path $tailscale) {
-              & $tailscale down `
-                --accept-risk=all `
-                2>$null
+            & $tailscale down `
+              --accept-risk=all `
+              2>$null
           }
 
-          Write-Host "Tailscale disconnected."
-
-          # --------------------------------------------------------
           # Delete temporary password
-          # --------------------------------------------------------
           Remove-Item `
             "$env:TEMP\rdp_password.txt" `
             -Force `
             -ErrorAction SilentlyContinue
 
-          Write-Host "Temporary credentials removed."
-
-          Write-Host ""
-          Write-Host "========================================="
-          Write-Host "           CLEANUP COMPLETE"
-          Write-Host "========================================="
+          Write-Host "Cleanup complete."
